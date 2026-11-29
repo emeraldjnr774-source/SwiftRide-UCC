@@ -1,3 +1,4 @@
+import { RideStack } from "./RideStack";
 import React, { useEffect, useRef, useState } from "react";
 import { Routes, Route, Navigate, Link, useNavigate } from "react-router-dom";
 import { onAuthStateChanged, signInWithPopup, signOut } from "firebase/auth";
@@ -683,6 +684,158 @@ function RideChat({ rideId, user, role }) {
     </div>
   );
 }
+function RideHistoryStackView({ rides, role, onRate, onReport }) {
+  const [historyStack, setHistoryStack] = useState(() => new RideStack());
+  const [recentStack, setRecentStack] = useState(() => new RideStack());
+
+  useEffect(() => {
+    const orderedOldestFirst = [...rides].sort((a, b) => {
+      const ta = a.createdAt?.toMillis ? a.createdAt.toMillis() : (a.createdAt?.seconds || 0) * 1000;
+      const tb = b.createdAt?.toMillis ? b.createdAt.toMillis() : (b.createdAt?.seconds || 0) * 1000;
+      return ta - tb;
+    });
+    const freshStack = new RideStack([], 200);
+    orderedOldestFirst.forEach(r => freshStack.push(r));
+    setHistoryStack(freshStack);
+    setRecentStack(new RideStack([], 200));
+  }, [rides]);
+
+  const topRide = historyStack.peek();
+  const canGoPrevious = historyStack.size() > 1;
+  const canGoRecent = !recentStack.isEmpty();
+
+  function handlePrevious() {
+    if (!canGoPrevious) return;
+    const nextHistory = new RideStack(historyStack.items, 200);
+    const nextRecent = new RideStack(recentStack.items, 200);
+    const popped = nextHistory.pop();
+    if (popped) nextRecent.push(popped);
+    setHistoryStack(nextHistory);
+    setRecentStack(nextRecent);
+  }
+
+  function handleRecent() {
+    if (!canGoRecent) return;
+    const nextHistory = new RideStack(historyStack.items, 200);
+    const nextRecent = new RideStack(recentStack.items, 200);
+    const restored = nextRecent.pop();
+    if (restored) nextHistory.push(restored);
+    setHistoryStack(nextHistory);
+    setRecentStack(nextRecent);
+  }
+
+  if (!topRide) {
+    return (
+      <div className="empty-card">
+        <b>No trips in your stack yet</b>
+        <p>Completed and cancelled rides will appear here in LIFO order.</p>
+      </div>
+    );
+  }
+
+  const rideDate = topRide.createdAt?.toDate
+    ? topRide.createdAt.toDate().toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })
+    : "Recent trip";
+
+  return (
+    <div className="ride-stack-shell">
+      {/* Top Row: Stack Counter + Inline "Recent" Button */}
+      <div className="stack-bar-top">
+        <div className="stack-counter">
+          <span className="stack-dot" />
+          <span>
+            Stack <b>{recentStack.size() + 1}</b> / <b>{historyStack.size() + recentStack.size()}</b>
+            {recentStack.isEmpty() && <em className="stack-latest-tag">TOP (LATEST)</em>}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="stack-btn stack-btn-up"
+          disabled={!canGoRecent}
+          onClick={handleRecent}
+        >
+          ↑ Recent
+        </button>
+      </div>
+
+      {/* Center: Elevated Ride Card */}
+      <article className="stack-ride-card">
+        <div className="stack-card-head">
+          <span className={cx("pill", topRide.status)}>{topRide.status.replace("_", " ")}</span>
+          <b className="stack-fare">GH₵ {Number(topRide.fare || 0).toFixed(2)}</b>
+        </div>
+
+        <div className="stack-route">
+          <div className="stack-stop">
+            <span className="stop-pin origin" />
+            <div>
+              <small>PICKUP</small>
+              <strong>{topRide.pickupName || "Campus GPS Pickup"}</strong>
+            </div>
+          </div>
+          <div className="stack-route-line" />
+          <div className="stack-stop">
+            <span className="stop-pin dest" />
+            <div>
+              <small>DESTINATION</small>
+              <strong>{topRide.destinationName || "Campus Destination"}</strong>
+            </div>
+          </div>
+        </div>
+
+        <div className="stack-meta-grid">
+          <div>
+            <small>{role === "driver" ? "PASSENGER" : "DRIVER"}</small>
+            <b>
+              {role === "driver"
+                ? topRide.passengerName || "UCC Student"
+                : topRide.driverName || "Unassigned"}
+            </b>
+          </div>
+          <div>
+            <small>DISTANCE</small>
+            <b>{Number(topRide.distanceKm || 0).toFixed(2)} km</b>
+          </div>
+          <div>
+            <small>TIME / RATING</small>
+            <b>{topRide.rating ? `★ ${topRide.rating}/5` : rideDate}</b>
+          </div>
+        </div>
+
+        {role === "passenger" && topRide.status === "completed" && (onRate || onReport) && (
+          <div className="stack-card-actions">
+            {onRate && !topRide.rating && (
+              <button type="button" className="btn primary small" onClick={() => onRate(topRide)}>
+                Rate driver
+              </button>
+            )}
+            {onReport && (
+              <button type="button" className="btn secondary small" onClick={() => onReport(topRide)}>
+                Report issue
+              </button>
+            )}
+          </div>
+        )}
+      </article>
+
+      {/* Bottom Row: Stack Hint + Inline "Previous" Button */}
+      <div className="stack-bar-bottom">
+        <span className="stack-hint">
+          {canGoPrevious ? `${historyStack.size() - 1} older ride(s) below in stack` : "Bottom of stack reached"}
+        </span>
+        <button
+          type="button"
+          className="stack-btn stack-btn-down"
+          disabled={!canGoPrevious}
+          onClick={handlePrevious}
+        >
+          ↓ Previous
+        </button>
+      </div>
+    </div>
+  );
+}
+
 
 function Dashboard({ user, profile }) {
   const [tab, setTab] = useState("overview");
@@ -691,6 +844,28 @@ function Dashboard({ user, profile }) {
   const [myRides, setMyRides] = useState([]);
   const [openRequests, setOpenRequests] = useState([]);
   const [destPlace, setDestPlace] = useState(null);
+    const [destStack, setDestStack] = useState(() => new RideStack());
+
+  function selectDestination(place) {
+    if (!place) {
+      setDestPlace(null);
+      return;
+    }
+    const nextStack = new RideStack(destStack.items);
+    nextStack.push(place);
+    setDestStack(nextStack);
+    setDestPlace(place);
+  }
+
+  function undoDestination() {
+    const nextStack = new RideStack(destStack.items);
+    nextStack.pop(); // Remove current top pin (LIFO)
+    const previous = nextStack.peek(); // Inspect previous pin on top of stack
+    setDestStack(nextStack);
+    setDestPlace(previous || null);
+    setNotice(previous ? `Popped pin — reverted to ${previous.name}` : "Destination stack is now empty.");
+  }
+
   const [origin, setOrigin] = useState("My current location");
   const [search, setSearch] = useState("");
   const [googleResults, setGoogleResults] = useState([]);
@@ -1113,11 +1288,21 @@ function Dashboard({ user, profile }) {
                     }}
                   />
                   {search && !activeRide && (
-                    <button type="button" className="clear-x" onClick={() => { setSearch(""); setDestPlace(null); }}>
+                    <button type="button" className="clear-x" onClick={() => { setSearch(""); selectDestination(null); }}>
                       <X size={14} />
                     </button>
                   )}
                 </div>
+                {!destStack.isEmpty() && (
+  <div className="stack-bar">
+    <span>Pin Stack Depth: <b>{destStack.size()}</b> (Top: {destStack.peek()?.name})</span>
+    <button type="button" className="btn secondary small" onClick={undoDestination}>
+      Undo Pin (pop)
+    </button>
+  </div>
+)}
+
+
 
                 <div className="place-results">
                   {googleResults.map(pred => (
@@ -1140,7 +1325,7 @@ function Dashboard({ user, profile }) {
                       disabled={!!activeRide}
                       key={p.name}
                       className={cx("place-option", destPlace?.name === p.name && "chosen")}
-                      onClick={() => { setDestPlace(p); setSearch(p.name); setGoogleResults([]); }}
+                      onClick={() => { selectDestination(p); setSearch(p.name); setGoogleResults([]); }}
                     >
                       <MapPin size={16} />
                       <span><b>{p.name}</b><small>{p.site} · {p.type}</small></span>
@@ -1251,12 +1436,13 @@ function Dashboard({ user, profile }) {
         {tab === "trips" && (
           <section className="nearby">
             <h2>Ride history</h2>
-            <RideList
-              rides={myRides}
-              isDriver={false}
-              onRate={profile.role === "passenger" ? r => setRateModal(r) : null}
-              onReport={profile.role === "passenger" ? r => setReportModal(r) : null}
-            />
+                      <RideHistoryStackView
+            rides={myRides}
+            role={profile.role}
+            onRate={profile.role === "passenger" ? r => setRateModal(r) : null}
+            onReport={profile.role === "passenger" ? r => setReportModal(r) : null}
+          />
+
           </section>
         )}
 
