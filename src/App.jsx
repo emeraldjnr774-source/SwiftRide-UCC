@@ -1,3 +1,4 @@
+import L from "leaflet";
 import { RideStack } from "./RideStack";
 import React, { useEffect, useRef, useState } from "react";
 import { Routes, Route, Navigate, Link, useNavigate } from "react-router-dom";
@@ -77,115 +78,105 @@ function usePosition() {
   return { pos, error, locating };
 }
 
+function makeLeafletPin(color, label = "") {
+  return L.divIcon({
+    className: "sr-leaflet-pin",
+    html: `<div style="background:${color};color:#fff;width:28px;height:28px;border-radius:50%;display:flex;align-items:center;justify-content:center;font:800 12px/1 sans-serif;border:3px solid #fff;box-shadow:0 4px 12px rgba(0,0,0,.32)">${label}</div>`,
+    iconSize: L.Point(28, 28),
+    iconAnchor: [14, 14]
+  });
+}
+
 function MapView({ center, markers = [], path = [], onMapClick }) {
-  const [map, setMap] = useState(null);
+  const el = useRef(null);
+  const mapRef = useRef(null);
+  const layerRef = useRef(null);
   const clickRef = useRef(onMapClick);
   clickRef.current = onMapClick;
 
   useEffect(() => {
-    if (!map || !window.google) return;
-    const listener = map.addListener("click", e => {
-      if (clickRef.current && e.latLng) {
-        clickRef.current({ lat: e.latLng.lat(), lng: e.latLng.lng() });
+    if (!el.current || mapRef.current) return;
+
+    const startCenter = center?.lat && center?.lng
+      ? [center.lat, center.lng]
+      : [5.1036, -1.2825];
+
+    const map = L.map(el.current, {
+      center: startCenter,
+      zoom: 15,
+      zoomControl: true
+    });
+
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap contributors",
+      maxZoom: 19
+    }).addTo(map);
+
+    const group = L.layerGroup().addTo(map);
+
+    map.on("click", e => {
+      if (clickRef.current) {
+        clickRef.current({ lat: e.latlng.lat, lng: e.latlng.lng });
       }
     });
-    return () => window.google.maps.event.removeListener(listener);
-  }, [map]);
+
+    mapRef.current = map;
+    layerRef.current = group;
+
+    return () => {
+      map.remove();
+      mapRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
-    if (!map || !window.google) return;
-    if (markers.length > 1 || path.length > 1) {
-      const bounds = new window.google.maps.LatLngBounds();
-      markers.forEach(m => bounds.extend(m));
-      path.forEach(p => bounds.extend(p));
-      map.fitBounds(bounds, 70);
-    } else if (markers.length === 1) {
-      map.panTo(markers[0]);
-      if (map.getZoom() < 16) map.setZoom(16);
-    } else if (center) {
-      map.panTo(center);
-    }
-  }, [map, center, markers, path]);
+    const map = mapRef.current;
+    const group = layerRef.current;
+    if (!map || !group) return;
 
-  useEffect(() => {
-    if (!map || !window.google) return;
-    const pins = markers.map((m, i) => {
-      const isDriver = m.kind === "driver";
-      const isYou = m.kind === "you";
-      return new window.google.maps.Marker({
-        position: { lat: m.lat, lng: m.lng },
-        map,
-        title: m.label || `Location ${i + 1}`,
-        label: isDriver
-          ? undefined
-          : { text: m.short || m.label?.slice(0, 1) || "•", color: "#fff", fontWeight: "700" },
-        icon: isDriver
-          ? {
-              path: window.google.maps.SymbolPath.FORWARD_CLOSED_ARROW,
-              scale: 6,
-              fillColor: "#147b59",
-              fillOpacity: 1,
-              strokeColor: "#ffffff",
-              strokeWeight: 2
-            }
-          : isYou
-          ? {
-              path: window.google.maps.SymbolPath.CIRCLE,
-              scale: 9,
-              fillColor: "#2563eb",
-              fillOpacity: 1,
-              strokeColor: "#ffffff",
-              strokeWeight: 2.5
-            }
-          : undefined
-      });
+    group.clearLayers();
+    const bounds = [];
+
+    markers.forEach((m, idx) => {
+      if (!m?.lat || !m?.lng) return;
+      const isDriver = m.type === "driver" || m.role === "driver";
+      const isDest = m.type === "dest" || m.type === "destination" || idx === 1;
+      const color = isDriver ? "#0f766e" : isDest ? "#d97706" : "#15803d";
+      const label = isDriver ? "🚗" : isDest ? "B" : "A";
+
+      const marker = L.marker([m.lat, m.lng], { icon: makeLeafletPin(color, label) }).addTo(group);
+      if (m.title || m.label || m.name) {
+        marker.bindPopup(m.title || m.label || m.name);
+      }
+      bounds.push([m.lat, m.lng]);
     });
 
-    let line;
-    if (path.length > 1) {
-      line = new window.google.maps.Polyline({
-        path,
-        map,
-        strokeColor: "#18a77b",
-        strokeOpacity: 0.95,
-        strokeWeight: 5
-      });
+    if (Array.isArray(path) && path.length >= 2) {
+      const latLngs = path
+        .filter(p => p?.lat && p?.lng)
+        .map(p => [p.lat, p.lng]);
+      if (latLngs.length >= 2) {
+        L.polyline(latLngs, {
+          color: "#1c634d",
+          weight: 4,
+          opacity: 0.85,
+          dashArray: "8 6"
+        }).addTo(group);
+      }
     }
-    return () => {
-      pins.forEach(p => p.setMap(null));
-      line?.setMap(null);
-    };
-  }, [map, markers, path]);
 
-  if (!import.meta.env.VITE_GOOGLE_MAPS_API_KEY) {
-    return (
-      <div className="map-placeholder">
-        <MapPinned size={34} />
-        <b>Google Map setup needed</b>
-        <span>Add VITE_GOOGLE_MAPS_API_KEY to your .env file to show the live UCC map.</span>
-      </div>
-    );
-  }
+    if (bounds.length >= 2) {
+      map.fitBounds(bounds, { padding:L.point(48, 48), maxZoom: 16 });
+    } else if (bounds.length === 1) {
+      map.setView(bounds[0], 16);
+    } else if (center?.lat && center?.lng) {
+      map.setView([center.lat, center.lng], 15);
+    }
+  }, [center, markers, path]);
 
   return (
     <div className="map-wrap">
-      <div
-        ref={el => {
-          if (el && !map && window.google) {
-            setMap(
-              new window.google.maps.Map(el, {
-                center: center || CAMPUS,
-                zoom: 16,
-                mapTypeControl: false,
-                streetViewControl: false,
-                fullscreenControl: true,
-                clickableIcons: false
-              })
-            );
-          }
-        }}
-        className="map-canvas"
-      />
+      <div ref={el} className="map-canvas" style={{ width: "100%", height: "100%", minHeight: 340 }} />
     </div>
   );
 }
@@ -1035,27 +1026,24 @@ function Dashboard({ user, profile }) {
     });
   }
 
-  function handleMapClick(coords) {
-    if (profile.role !== "passenger" || activeRide) return;
-    if (!insideCampus(coords)) {
-      setNotice("Please drop your destination pin inside the UCC campus service area.");
-      return;
+    async function handleMapClick(coords) {
+    let customName = `Pinned Spot (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})`;
+    try {
+      const res = await fetch(
+        `https://openstreetmap.org{coords.lat}&lon=${coords.lng}`
+      );
+      const data = await res.json();
+      if (data?.name) {
+        customName = data.name;
+      } else if (data?.display_name) {
+        customName = data.display_name.split(",").slice(0, 2).join(", ");
+      }
+    } catch {
+      // Keep coordinate fallback name
     }
-    const fallbackName = `Pinned Spot (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})`;
-    setDestPlace({ name: fallbackName, lat: coords.lat, lng: coords.lng, site: "Pinned on Map" });
-    setSearch(fallbackName);
-
-    if (window.google?.maps?.Geocoder) {
-      const geocoder = new window.google.maps.Geocoder();
-      geocoder.geocode({ location: coords }, (results, status) => {
-        if (status === "OK" && results && results[0]) {
-          const cleanName = results[0].formatted_address.split(",")[0];
-          setDestPlace({ name: cleanName, lat: coords.lat, lng: coords.lng, site: "Pinned on Map" });
-          setSearch(cleanName);
-        }
-      });
-    }
+    selectDestination({ name: customName, lat: coords.lat, lng: coords.lng });
   }
+
 
   const campusMatches = campusPlaces.filter(
     p => p.name.toLowerCase().includes(search.toLowerCase()) || p.site.toLowerCase().includes(search.toLowerCase())
