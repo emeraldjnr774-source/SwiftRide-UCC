@@ -4,13 +4,17 @@ export class RideStack {
     this.maxSize = maxSize;
   }
 
-  // O(1) - Push a new element onto the top of the stack
+  isFull() {
+    return this.items.length >= this.maxSize;
+  }
+
+  // O(1) - Push onto top of stack; returns false if Stack Overflow occurs
   push(element) {
-    if (this.items.length >= this.maxSize) {
-      this.items.shift();
+    if (this.isFull()) {
+      return false;
     }
     this.items.push(element);
-    return this.size();
+    return true;
   }
 
   // O(1) - Pop and return the top element (LIFO)
@@ -37,7 +41,6 @@ export class RideStack {
     this.items = [];
   }
 
-  // Returns items ordered from Top (most recent) -> Bottom
   toLifoArray() {
     return [...this.items].reverse();
   }

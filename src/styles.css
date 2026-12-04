@@ -307,3 +307,6 @@ input,select{border:1px solid var(--line);border-radius:11px;padding:12px 13px;b
 :root:not([data-theme="dark"]) .stack-route{background:#f6f5f0;border-color:rgba(16,35,29,.08)}
 
 .stack-card-actions{display:flex;gap:10px;padding-top:4px}
+.nav-stack-bar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px;padding:10px 14px;border-radius:14px;background:var(--surface);border:1px solid var(--line)}
+.nav-stack-btns{display:flex;gap:8px}
+.nav-stack-info{font-size:12px;color:var(--muted)}

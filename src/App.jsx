@@ -839,32 +839,71 @@ function RideHistoryStackView({ rides, role, onRate, onReport }) {
 
 function Dashboard({ user, profile }) {
   const [tab, setTab] = useState("overview");
+    const [navBackStack, setNavBackStack] = useState(() => new RideStack([], 30));
+  const [navForwardStack, setNavForwardStack] = useState(() => new RideStack([], 30));
+
+  function navigateTab(nextTab) {
+    if (nextTab === tab) return;
+    const nextBack = new RideStack(navBackStack.items, 30);
+    nextBack.push(tab); // Push current view onto Back Stack
+    setNavBackStack(nextBack);
+    setNavForwardStack(new RideStack([], 30)); // Clear Forward Stack on new branch
+    setTab(nextTab);
+  }
+
+  function handleNavBack() {
+    if (navBackStack.isEmpty()) return;
+    const nextBack = new RideStack(navBackStack.items, 30);
+    const nextForward = new RideStack(navForwardStack.items, 30);
+    const prevTab = nextBack.pop(); // Pop previous view from Back Stack
+    nextForward.push(tab); // Push current view onto Forward Stack
+    setNavBackStack(nextBack);
+    setNavForwardStack(nextForward);
+    setTab(prevTab);
+  }
+
+  function handleNavForward() {
+    if (navForwardStack.isEmpty()) return;
+    const nextBack = new RideStack(navBackStack.items, 30);
+    const nextForward = new RideStack(navForwardStack.items, 30);
+    const forwardTab = nextForward.pop(); // Pop from Forward Stack
+    nextBack.push(tab); // Push current view onto Back Stack
+    setNavBackStack(nextBack);
+    setNavForwardStack(nextForward);
+    setTab(forwardTab);
+  }
+
   const { pos, error, locating } = usePosition();
   const [drivers, setDrivers] = useState([]);
   const [myRides, setMyRides] = useState([]);
   const [openRequests, setOpenRequests] = useState([]);
   const [destPlace, setDestPlace] = useState(null);
-    const [destStack, setDestStack] = useState(() => new RideStack());
+      const [destStack, setDestStack] = useState(() => new RideStack([], 3));
 
   function selectDestination(place) {
     if (!place) {
       setDestPlace(null);
       return;
     }
-    const nextStack = new RideStack(destStack.items);
-    nextStack.push(place);
+    const nextStack = new RideStack(destStack.items, 3);
+    const pushed = nextStack.push(place);
+    if (!pushed) {
+      setNotice("Stack Overflow! Maximum of 3 destination pins reached. Pop a pin to add another.");
+      return;
+    }
     setDestStack(nextStack);
     setDestPlace(place);
   }
 
   function undoDestination() {
-    const nextStack = new RideStack(destStack.items);
-    nextStack.pop(); // Remove current top pin (LIFO)
-    const previous = nextStack.peek(); // Inspect previous pin on top of stack
+    const nextStack = new RideStack(destStack.items, 3);
+    nextStack.pop();
+    const previous = nextStack.peek();
     setDestStack(nextStack);
     setDestPlace(previous || null);
     setNotice(previous ? `Popped pin — reverted to ${previous.name}` : "Destination stack is now empty.");
   }
+
 
   const [origin, setOrigin] = useState("My current location");
   const [search, setSearch] = useState("");
@@ -1198,8 +1237,32 @@ function Dashboard({ user, profile }) {
 
   return (
     <div className="dashboard-shell">
-      <Sidebar profile={profile} active={tab} setActive={setTab} />
+      <Sidebar profile={profile} active={tab} setActive={navigateTab} />
       <main className="dash-main">
+                <div className="nav-stack-bar">
+          <div className="nav-stack-btns">
+            <button
+              type="button"
+              className="btn secondary small"
+              disabled={navBackStack.isEmpty()}
+              onClick={handleNavBack}
+            >
+              ← Back
+            </button>
+            <button
+              type="button"
+              className="btn secondary small"
+              disabled={navForwardStack.isEmpty()}
+              onClick={handleNavForward}
+            >
+              Forward →
+            </button>
+          </div>
+          <span className="nav-stack-info">
+            Back Stack: <b>{navBackStack.size()}</b> · Forward Stack: <b>{navForwardStack.size()}</b>
+          </span>
+        </div>
+
         <div className="dash-top">
           <div>
             <span className="eyebrow">SWIFTRIDE / {profile.role.toUpperCase()}</span>
@@ -1295,7 +1358,7 @@ function Dashboard({ user, profile }) {
                 </div>
                 {!destStack.isEmpty() && (
   <div className="stack-bar">
-    <span>Pin Stack Depth: <b>{destStack.size()}</b> (Top: {destStack.peek()?.name})</span>
+    <span>Pin Stack Depth: <b>{destStack.size()}/3</b> (Top: {destStack.peek()?.name})</span>
     <button type="button" className="btn secondary small" onClick={undoDestination}>
       Undo Pin (pop)
     </button>
